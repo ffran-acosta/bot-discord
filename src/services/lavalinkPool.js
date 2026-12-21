@@ -68,6 +68,20 @@ export function startLavalinkPoolMaintenance(kazagumo, seededNodes) {
     /** @type {ReturnType<typeof setTimeout> | null} */
     let emergencyTimer = null;
 
+    /**
+     * shoukaku.removeNode deja el nodo vivo: su handler de close vuelve a llamar a connect()
+     * y queda reconectando en bucle fuera del pool. Se anula connect() antes de desconectar.
+     * @param {string} name
+     * @param {string} reason
+     */
+    function destroyNode(name, reason) {
+        const node = shoukaku.nodes.get(name);
+        if (!node) return;
+        node.connect = async () => {};
+        node.disconnect(1000, reason);
+        shoukaku.nodes.delete(name);
+    }
+
     function connectedCount() {
         return [...shoukaku.nodes.values()].filter(n => n.state === 1).length;
     }
@@ -119,11 +133,7 @@ export function startLavalinkPoolMaintenance(kazagumo, seededNodes) {
             const before = shoukaku.nodes.size;
 
             for (const name of [...shoukaku.nodes.keys()]) {
-                try {
-                    shoukaku.removeNode(name, reason);
-                } catch (err) {
-                    logger.warn(`removeNode(${name}) en reseed falló`, { error: err.message });
-                }
+                destroyNode(name, reason);
             }
 
             urlsWithNode.clear();
@@ -189,13 +199,9 @@ export function startLavalinkPoolMaintenance(kazagumo, seededNodes) {
                     `Lavalink ${name}: flapping (${list.length} cierres en ${FLAP_WINDOW_MS / 1000}s), removiendo nodo`,
                     { code, reason: reason || '' }
                 );
-                try {
-                    shoukaku.removeNode(name, 'flapping');
-                    if (urlKeyResolved) urlsWithNode.delete(urlKeyResolved);
-                    nameToUrl.delete(name);
-                } catch (err) {
-                    logger.warn(`removeNode(${name}) falló`, { error: err.message });
-                }
+                destroyNode(name, 'flapping');
+                if (urlKeyResolved) urlsWithNode.delete(urlKeyResolved);
+                nameToUrl.delete(name);
             }
         }
         scheduleEmergencyCheck();
